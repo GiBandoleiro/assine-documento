@@ -1,0 +1,792 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Assine Documentos PDF</title>
+<!-- Favicon (Ícone da Aba) -->
+    <link rel="icon" type="image/png" href="logo.png">
+    
+    <!-- TailwindCSS via CDN -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    
+    <!-- Google Fonts: Cursive font for typed signature -->
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Dancing+Script:wght@700&display=swap" rel="stylesheet">
+    
+    <!-- Custom Styles -->
+    <style>
+        .font-cursive { font-family: 'Dancing Script', cursive; }
+        #pdf-viewer-canvas { box-shadow: 0 4px 12px rgba(0, 0, 0, 0.4); }
+        .custom-checkbox {
+            appearance: none; background-color: #334155; /* slate-700 */ margin: 0; font: inherit; color: currentColor;
+            width: 1.15em; height: 1.15em; border: 0.1em solid #475569; /* slate-600 */ border-radius: 0.25em;
+            transform: translateY(-0.075em); display: grid; place-content: center; cursor: pointer;
+        }
+        .custom-checkbox::before {
+            content: ""; width: 0.65em; height: 0.65em; transform: scale(0); transition: 120ms transform ease-in-out;
+            box-shadow: inset 1em 1em #3b82f6; transform-origin: bottom left;
+            clip-path: polygon(14% 44%, 0 65%, 50% 100%, 100% 16%, 80% 0%, 43% 62%);
+        }
+        .custom-checkbox:checked { border-color: #3b82f6; }
+        .custom-checkbox:checked::before { transform: scale(1); }
+        .overflow-hidden-body { overflow: hidden; }
+        .sig-thumbnail { cursor: pointer; border: 2px solid transparent; transition: border-color 0.2s; }
+        .sig-thumbnail:hover, .sig-thumbnail.selected { border-color: #3b82f6; }
+        #signature-preview {
+            position: absolute;
+            cursor: move;
+            user-select: none;
+            height: auto;
+            opacity: 0.8;
+            transition: opacity 0.2s;
+            filter: drop-shadow(0 4px 3px rgba(0,0,0,0.4));
+            transform-origin: center center;
+        }
+        #signature-preview:hover { opacity: 1; }
+    </style>
+</head>
+<body class="bg-slate-900 font-sans text-slate-200 antialiased">
+    <div class="container mx-auto p-4 lg:p-8 relative">
+        <header class="text-center mb-8">
+            <h1 class="text-4xl font-bold text-slate-100">Assine Documentos</h1>
+            <p class="text-lg text-slate-400 mt-2">Faça o upload, crie e posicione a assinatura e baixe a versão assinada.</p>
+        </header>
+
+        <main id="app-container" class="grid grid-cols-1 lg:grid-cols-12 gap-8">
+            <div class="lg:col-span-4 order-2 lg:order-1">
+                <div id="controls-panel" class="bg-slate-800 rounded-xl shadow-lg p-6 space-y-6 border border-slate-700">
+                    <!-- Step 1 -->
+                    <div>
+                        <h2 class="text-xl font-semibold mb-3 flex items-center text-slate-100"><span class="bg-blue-600 text-white rounded-full w-8 h-8 flex items-center justify-center mr-3">1</span>Carregar PDF</h2>
+                        <input type="file" id="pdf-upload" accept=".pdf" class="block w-full text-sm text-slate-400 file:mr-4 file:py-2 file:px-4 file:rounded-full file:border-0 file:text-sm file:font-semibold file:bg-blue-900/50 file:text-blue-300 hover:file:bg-blue-800/50 transition-colors cursor-pointer"/>
+                        <p id="file-name" class="text-sm text-slate-500 mt-2 truncate"></p>
+                    </div>
+
+                    <!-- Step 2 -->
+                    <div id="signature-step" class="hidden">
+                        <h2 class="text-xl font-semibold mb-4 flex items-center text-slate-100"><span class="bg-blue-600 text-white rounded-full w-8 h-8 flex items-center justify-center mr-3">2</span>Criar Assinatura</h2>
+                        <div class="mb-4 flex border-b border-slate-700">
+                            <button data-tab="draw" class="tab-btn flex-1 py-2 font-medium text-blue-500 border-b-2 border-blue-500">Desenhar</button>
+                            <button data-tab="type" class="tab-btn flex-1 py-2 font-medium text-slate-400">Digitar</button>
+                            <button data-tab="upload" class="tab-btn flex-1 py-2 font-medium text-slate-400">Imagem</button>
+                        </div>
+                        <div id="draw-tab" class="tab-content space-y-3">
+                            <div id="saved-signatures-container" class="p-2 bg-slate-700 rounded-lg space-y-2 min-h-[8rem]">
+                                <p class="text-xs text-center text-slate-400">Suas assinaturas salvas. Clique para usar.</p>
+                                <div id="saved-signatures-grid" class="grid grid-cols-3 gap-2"></div>
+                            </div>
+                            <button id="draw-signature-btn" class="w-full py-2 px-4 bg-blue-600 text-white font-semibold rounded-lg hover:bg-blue-700">Desenhar Assinatura</button>
+                        </div>
+                        <div id="type-tab" class="tab-content hidden space-y-3">
+                            <input type="text" id="type-signature-input" placeholder="Digite seu nome completo" class="w-full border-slate-600 rounded-lg focus:ring-blue-500 focus:border-blue-500 bg-slate-700 text-slate-100">
+                            <div id="type-signature-preview" class="w-full h-24 flex items-center justify-center border border-slate-700 rounded-lg bg-slate-700 font-cursive text-4xl text-slate-100"></div>
+                            <button id="save-typed-signature" class="w-full py-2 px-4 bg-blue-600 text-white font-semibold rounded-lg hover:bg-blue-700">Salvar e Usar</button>
+                        </div>
+                        <div id="upload-tab" class="tab-content hidden space-y-3">
+                            <p class="text-sm text-slate-400">Use PNG com fundo transparente.</p>
+                            <input type="file" id="upload-signature-input" accept="image/png, image/jpeg" class="block w-full text-sm text-slate-400 file:mr-4 file:py-2 file:px-4 file:rounded-full file:border-0 file:text-sm file:font-semibold file:bg-blue-900/50 file:text-blue-300 hover:file:bg-blue-800/50"/>
+                        </div>
+                    </div>
+
+                    <!-- Step 3 -->
+                    <div id="options-step" class="hidden">
+                        <h2 class="text-xl font-semibold mb-3 flex items-center text-slate-100"><span class="bg-blue-600 text-white rounded-full w-8 h-8 flex items-center justify-center mr-3">3</span>Finalizar</h2>
+                        
+                        <div class="space-y-4">
+                            <div class="space-y-2">
+                                <label for="signature-size-slider" class="block font-medium text-slate-300">Tamanho da Assinatura</label>
+                                <input id="signature-size-slider" type="range" min="50" max="250" value="128" class="w-full h-2 bg-slate-700 rounded-lg appearance-none cursor-pointer">
+                            </div>
+                        </div>
+
+                        <label class="flex items-center space-x-3 cursor-pointer pt-4">
+                            <input type="checkbox" id="include-date" class="custom-checkbox">
+                            <span class="text-slate-300 font-medium">Incluir data da assinatura</span>
+                        </label>
+                        <div id="date-picker-container" class="hidden mt-3 ml-6 space-y-2">
+                                <label class="flex items-center space-x-2"><input type="radio" name="date-option" value="today" checked class="form-radio text-blue-600 bg-slate-600 border-slate-500"><span class="text-slate-300">Data de hoje</span></label>
+                                <label class="flex items-center space-x-2"><input type="radio" name="date-option" value="custom" class="form-radio text-blue-600 bg-slate-600 border-slate-500"><span class="text-slate-300">Escolher data:</span></label>
+                            <input type="date" id="custom-date" disabled class="border-slate-600 rounded-lg w-full sm:w-auto bg-slate-700 text-slate-200">
+                        </div>
+                        <button id="sign-document-btn" class="w-full py-3 mt-4 text-lg bg-blue-600 text-white font-bold rounded-lg hover:bg-blue-700 transition-colors disabled:bg-slate-600 disabled:cursor-not-allowed" disabled>Assinar Documento</button>
+                    </div>
+                </div>
+                <!-- Progress Container Moved Outside -->
+                <div id="progress-container" class="hidden mt-4 space-y-2 bg-slate-800 rounded-xl shadow-lg p-6 border border-slate-700">
+                    <div class="w-full bg-slate-700 rounded-full"><div id="progress-bar" class="bg-blue-600 text-xs font-medium text-blue-100 text-center p-0.5 leading-none rounded-full" style="width: 0%">0%</div></div>
+                </div>
+                 <!-- Download Container -->
+                <div id="download-container" class="hidden mt-4">
+                    <a id="download-btn" href="#" download class="block w-full text-center py-3 text-lg bg-green-600 text-white font-bold rounded-lg shadow-lg hover:bg-green-700">Fazer Download</a>
+                </div>
+            </div>
+
+            <div class="lg:col-span-8 order-1 lg:order-2 flex flex-col">
+                <div id="viewer-container" class="bg-slate-800 rounded-xl shadow-lg p-2 sm:p-4 flex-grow h-[70vh] flex items-center justify-center relative border border-slate-700">
+                    <div id="drop-zone" class="w-full h-full border-4 border-dashed border-slate-600 rounded-lg flex flex-col items-center justify-center text-center text-slate-400">
+                        <svg class="w-16 h-16 mb-4" aria-hidden="true" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 20 16">
+                            <path stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13 13h3a3 3 0 0 0 0-6h-.025A5.56 5.56 0 0 0 16 6.5 5.5 5.5 0 0 0 5.207 5.021C5.137 5.017 5.071 5 5 5a4 4 0 0 0 0 8h2.167M10 15V6m0 0L8 8m2-2 2 2"/>
+                        </svg>
+                        <p class="font-semibold">Arraste seu PDF aqui ou faça clique para fazer upload</p>
+                    </div>
+                    <div id="pdf-viewer" class="hidden w-full h-full overflow-auto flex justify-center items-start">
+                        <canvas id="pdf-viewer-canvas"></canvas>
+                        <!-- Signature Preview is now a DIV -->
+                        <div id="signature-preview" class="hidden flex flex-col items-center justify-center">
+                            <img id="signature-preview-img" class="max-w-full h-auto" alt="Pré-visualização da Assinatura">
+                            <span id="signature-preview-date" class="text-xs text-white font-sans bg-black/50 px-1 rounded mt-1"></span>
+                        </div>
+                    </div>
+                    <div id="loading-overlay" class="absolute inset-0 bg-slate-800/80 flex flex-col items-center justify-center hidden rounded-xl z-20">
+                        <svg class="animate-spin h-10 w-10 text-blue-500" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24"><circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle><path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"></path></svg>
+                        <p class="mt-4 font-semibold text-lg text-slate-200">Processando...</p>
+                    </div>
+                    <!-- NEW: Completion Overlay -->
+                    <div id="completion-overlay" class="absolute inset-0 bg-slate-800/80 flex flex-col items-center justify-center hidden rounded-xl z-30">
+                        <svg class="w-16 h-16 text-green-500" fill="none" stroke="currentColor" viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z"></path></svg>
+                        <p class="mt-4 font-semibold text-2xl text-slate-100">Concluído!</p>
+                    </div>
+                </div>
+                <div id="page-navigation" class="hidden mt-4 flex justify-center items-center space-x-4">
+                    <button id="prev-page" class="px-4 py-2 bg-slate-700 rounded-lg shadow font-semibold hover:bg-slate-600 disabled:opacity-50 disabled:cursor-not-allowed">&lt;</button>
+                    <span class="font-medium text-slate-300">Página <span id="page-num"></span> de <span id="page-count"></span></span>
+                    <button id="next-page" class="px-4 py-2 bg-slate-700 rounded-lg shadow font-semibold hover:bg-slate-600 disabled:opacity-50 disabled:cursor-not-allowed">&gt;</button>
+                </div>
+            </div>
+        </main>
+
+        <!-- Reset Button Container -->
+        <div id="reset-container" class="hidden mt-8 text-center">
+            <button id="reset-app-btn" class="py-2 px-6 bg-slate-600 text-white font-semibold rounded-lg shadow-md hover:bg-slate-500 transition-colors">
+                Enviar outro documento
+            </button>
+        </div>
+    </div>
+
+    <!-- Modals -->
+    <div id="fullscreen-modal" class="fixed inset-0 bg-black/75 flex flex-col p-4 hidden z-40">
+        <!-- The signature pad canvas is kept white for better drawing visibility and compatibility -->
+        <canvas id="fullscreen-canvas" class="flex-grow w-full rounded-lg bg-white cursor-crosshair"></canvas>
+        <div class="flex-shrink-0 flex items-center justify-center flex-wrap gap-2 sm:gap-4 mt-4">
+             <button id="fullscreen-rotate-btn" class="bg-gray-500 text-white font-bold py-2 px-4 rounded-lg hover:bg-gray-600 flex items-center gap-2" title="Escrever na Horizontal">
+                 <svg class="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                     <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"></path>
+                 </svg>
+                 <span id="rotate-btn-text">Horizontal</span>
+             </button>
+            <button id="fullscreen-confirm" class="bg-blue-600 text-white font-bold py-2 px-6 rounded-lg hover:bg-blue-700">Confirmar</button>
+            <button id="fullscreen-clear" class="bg-gray-200 text-gray-700 font-bold py-2 px-6 rounded-lg hover:bg-gray-300">Limpar</button>
+            <button id="fullscreen-close" class="bg-red-500 text-white font-bold py-2 px-6 rounded-lg hover:bg-red-600">Fechar</button>
+        </div>
+    </div>
+    <div id="custom-modal" class="fixed inset-0 bg-black/50 flex items-center justify-center p-4 hidden z-50">
+        <div class="bg-slate-800 rounded-lg shadow-xl p-6 w-full max-w-sm text-center transform transition-all scale-95 opacity-0 border border-slate-700" id="modal-content">
+            <p id="modal-message" class="text-lg text-slate-100 mb-6"></p>
+            <button id="modal-close-btn" class="bg-blue-600 text-white font-bold py-2 px-8 rounded-lg hover:bg-blue-700">OK</button>
+        </div>
+    </div>
+
+    <script src="https://cdn.jsdelivr.net/npm/pdf-lib/dist/pdf-lib.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/signature_pad@4.0.0/dist/signature_pad.umd.min.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/2.16.105/pdf.min.js"></script>
+
+    <script>
+        window.addEventListener('DOMContentLoaded', () => {
+            pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/2.16.105/pdf.worker.min.js';
+            const { PDFDocument, rgb, StandardFonts } = PDFLib;
+
+            // --- DOM Elements & State ---
+            const DOMElements = {
+                uploadInput: document.getElementById('pdf-upload'),
+                dropZone: document.getElementById('drop-zone'),
+                pdfViewer: document.getElementById('pdf-viewer'),
+                pdfCanvas: document.getElementById('pdf-viewer-canvas'),
+                signaturePreview: document.getElementById('signature-preview'),
+                signaturePreviewImg: document.getElementById('signature-preview-img'),
+                signaturePreviewDate: document.getElementById('signature-preview-date'),
+                signatureStep: document.getElementById('signature-step'),
+                optionsStep: document.getElementById('options-step'),
+                signDocumentBtn: document.getElementById('sign-document-btn'),
+                progressContainer: document.getElementById('progress-container'),
+                progressBar: document.getElementById('progress-bar'),
+                downloadContainer: document.getElementById('download-container'),
+                downloadBtn: document.getElementById('download-btn'),
+                loadingOverlay: document.getElementById('loading-overlay'),
+                completionOverlay: document.getElementById('completion-overlay'), // Added
+                fullscreenModal: document.getElementById('fullscreen-modal'),
+                fullscreenCanvas: document.getElementById('fullscreen-canvas'),
+                typeInput: document.getElementById('type-signature-input'),
+                typePreview: document.getElementById('type-signature-preview'),
+                uploadSignatureInput: document.getElementById('upload-signature-input'),
+                savedSignaturesGrid: document.getElementById('saved-signatures-grid'),
+                modal: document.getElementById('custom-modal'),
+                modalContent: document.getElementById('modal-content'),
+                modalMessage: document.getElementById('modal-message'),
+                modalCloseBtn: document.getElementById('modal-close-btn'),
+                includeDateCheckbox: document.getElementById('include-date'),
+                datePickerContainer: document.getElementById('date-picker-container'),
+                customDateInput: document.getElementById('custom-date'),
+                drawSignatureBtn: document.getElementById('draw-signature-btn'),
+                pageNavigation: document.getElementById('page-navigation'),
+                prevPageBtn: document.getElementById('prev-page'),
+                nextPageBtn: document.getElementById('next-page'),
+                pageNumSpan: document.getElementById('page-num'),
+                pageCountSpan: document.getElementById('page-count'),
+                signatureSizeSlider: document.getElementById('signature-size-slider'),
+                resetContainer: document.getElementById('reset-container'),
+                resetAppBtn: document.getElementById('reset-app-btn'),
+                rotateBtn: document.getElementById('fullscreen-rotate-btn'),
+                rotateBtnText: document.getElementById('rotate-btn-text'),
+            };
+
+            const AppState = {
+                fullscreenSignaturePad: null, activeTab: 'draw',
+                originalPdfBytes: null, pdfDoc: null, resizeTimeout: null,
+                signatureState: { isDragging: false, dataUrl: null, x: 0, y: 0, offsetX: 0, offsetY: 0, width: 128 },
+                currentPage: 1, totalPages: 0, isHorizontalMode: false,
+            };
+            
+            // --- Signatures (Save/Load) ---
+            const getSavedSignatures = () => JSON.parse(localStorage.getItem('savedSignatures') || '[]');
+            function saveSignature(dataURL) {
+                let signatures = getSavedSignatures();
+                if (!signatures.includes(dataURL)) {
+                    signatures.push(dataURL);
+                    localStorage.setItem('savedSignatures', JSON.stringify(signatures));
+                }
+                renderSavedSignatures();
+            }
+            function renderSavedSignatures() {
+                const signatures = getSavedSignatures();
+                DOMElements.savedSignaturesGrid.innerHTML = '';
+                const placeholder = DOMElements.savedSignaturesGrid.parentElement.querySelector('p');
+                placeholder.style.display = signatures.length === 0 ? 'block' : 'none';
+                signatures.forEach(sigData => {
+                    const thumbContainer = document.createElement('div');
+                    // Kept bg-white for thumbnails for better contrast against dark UI
+                    thumbContainer.className = 'sig-thumbnail bg-white p-1 rounded-md'; 
+                    const img = document.createElement('img');
+                    img.src = sigData;
+                    img.className = 'w-full h-auto object-contain';
+                    thumbContainer.appendChild(img);
+                    
+                    thumbContainer.addEventListener('click', () => {
+                        updateSignaturePreview(sigData);
+                        document.querySelectorAll('.sig-thumbnail').forEach(t => t.classList.remove('selected'));
+                        thumbContainer.classList.add('selected');
+                    });
+                    DOMElements.savedSignaturesGrid.appendChild(thumbContainer);
+                });
+            }
+            
+            function trimCanvas(sourceCanvas) {
+                const canvasToTrim = AppState.isHorizontalMode ? rotateCanvas(sourceCanvas, -90) : sourceCanvas;
+
+                const ctx = canvasToTrim.getContext('2d', { willReadFrequently: true });
+                const width = canvasToTrim.width;
+                const height = canvasToTrim.height;
+                const pixels = ctx.getImageData(0, 0, width, height);
+                const data = pixels.data;
+                let minX = width, minY = height, maxX = -1, maxY = -1;
+
+                for (let y = 0; y < height; y++) {
+                    for (let x = 0; x < width; x++) {
+                        const alpha = data[(y * width + x) * 4 + 3];
+                        if (alpha > 0) {
+                            minX = Math.min(minX, x);
+                            maxX = Math.max(maxX, x);
+                            minY = Math.min(minY, y);
+                            maxY = Math.max(maxY, y);
+                        }
+                    }
+                }
+
+                if (maxX === -1) return null;
+
+                const padding = 10;
+                minX = Math.max(0, minX - padding);
+                minY = Math.max(0, minY - padding);
+                maxX = Math.min(width, maxX + padding);
+                maxY = Math.min(height, maxY + padding);
+
+                const trimmedWidth = maxX - minX;
+                const trimmedHeight = maxY - minY;
+                
+                if (trimmedWidth <= 0 || trimmedHeight <= 0) return null;
+
+                const finalCanvas = document.createElement('canvas');
+                finalCanvas.width = trimmedWidth;
+                finalCanvas.height = trimmedHeight;
+                const finalCtx = finalCanvas.getContext('2d');
+                finalCtx.drawImage(canvasToTrim, minX, minY, trimmedWidth, trimmedHeight, 0, 0, trimmedWidth, trimmedHeight);
+
+                return finalCanvas.toDataURL('image/png');
+            }
+
+            function rotateCanvas(sourceCanvas, angle) {
+                const tempCanvas = document.createElement('canvas');
+                const tempCtx = tempCanvas.getContext('2d');
+                const radians = angle * Math.PI / 180;
+                const w = sourceCanvas.width;
+                const h = sourceCanvas.height;
+
+                if (angle === 90 || angle === -90) {
+                    tempCanvas.width = h;
+                    tempCanvas.height = w;
+                } else {
+                    tempCanvas.width = w;
+                    tempCanvas.height = h;
+                }
+
+                tempCtx.translate(tempCanvas.width / 2, tempCanvas.height / 2);
+                tempCtx.rotate(radians);
+                tempCtx.drawImage(sourceCanvas, -w / 2, -h / 2);
+                
+                return tempCanvas;
+            }
+
+
+            // --- Canvas & Signature Pad ---
+            function drawSignatureGuides() {
+                const canvas = DOMElements.fullscreenCanvas;
+                const ctx = canvas.getContext('2d');
+                const ratio = Math.max(window.devicePixelRatio || 1, 1);
+                const width = canvas.width / ratio;
+                const height = canvas.height / ratio;
+
+                ctx.clearRect(0, 0, canvas.width, canvas.height);
+                ctx.save();
+                ctx.strokeStyle = '#dddddd';
+                ctx.lineWidth = 1;
+                ctx.setLineDash([5, 5]);
+                ctx.font = '14px sans-serif';
+                ctx.fillStyle = '#aaaaaa';
+                ctx.textAlign = 'center';
+
+                if(AppState.isHorizontalMode) {
+                    const tempCtx = canvas.getContext('2d');
+                    tempCtx.save();
+                    tempCtx.translate(width / 2, height / 2);
+                    tempCtx.rotate(90 * Math.PI / 180);
+                    tempCtx.translate(-height / 2, -width / 2);
+                    
+                    tempCtx.beginPath();
+                    tempCtx.moveTo(20, height / 2);
+                    tempCtx.lineTo(width-20, height / 2);
+                    tempCtx.stroke();
+                    tempCtx.fillText('(Assine aqui)', width / 2, height / 2 + 20);
+                    tempCtx.restore();
+
+                } else {
+                    ctx.beginPath();
+                    ctx.moveTo(20, height / 2);
+                    ctx.lineTo(width-20, height / 2);
+                    ctx.stroke();
+                    ctx.fillText('(Assine aqui)', width / 2, height / 2 + 20);
+                }
+                
+                ctx.restore();
+            }
+
+            function clearSignaturePad() {
+                if (AppState.fullscreenSignaturePad) {
+                    AppState.fullscreenSignaturePad.clear();
+                    drawSignatureGuides();
+                }
+            }
+
+            function resizeCanvas(canvas) {
+                const ratio = Math.max(window.devicePixelRatio || 1, 1);
+                const wasEmpty = AppState.fullscreenSignaturePad ? AppState.fullscreenSignaturePad.isEmpty() : true;
+                canvas.width = canvas.offsetWidth * ratio;
+                canvas.height = canvas.offsetHeight * ratio;
+                canvas.getContext("2d").scale(ratio, ratio);
+                 if(canvas.id === 'fullscreen-canvas' && AppState.fullscreenSignaturePad){
+                        if(wasEmpty) {
+                            drawSignatureGuides();
+                        }
+                 }
+            }
+
+            function initializeSignaturePads() {
+                resizeCanvas(DOMElements.fullscreenCanvas);
+                AppState.fullscreenSignaturePad = new SignaturePad(DOMElements.fullscreenCanvas, { 
+                    penColor: 'black',
+                    onBegin: () => {
+                         if (AppState.fullscreenSignaturePad.isEmpty()) {
+                             const ctx = DOMElements.fullscreenCanvas.getContext('2d');
+                             ctx.clearRect(0,0, DOMElements.fullscreenCanvas.width, DOMElements.fullscreenCanvas.height);
+                         }
+                    }
+                });
+            }
+
+            // --- Modal ---
+            const showModal = (message) => {
+                DOMElements.modalMessage.textContent = message;
+                DOMElements.modal.classList.remove('hidden');
+                setTimeout(() => DOMElements.modalContent.classList.remove('scale-95', 'opacity-0'), 10);
+            };
+            const hideModal = () => {
+                DOMElements.modalContent.classList.add('scale-95', 'opacity-0');
+                setTimeout(() => DOMElements.modal.classList.add('hidden'), 200);
+            };
+
+            // --- Event Listeners ---
+            function setupEventListeners() {
+                DOMElements.dropZone.addEventListener('click', () => DOMElements.uploadInput.click());
+                ['dragover', 'drop'].forEach(ev => DOMElements.dropZone.addEventListener(ev, e => e.preventDefault()));
+                DOMElements.dropZone.addEventListener('dragover', () => DOMElements.dropZone.classList.add('border-blue-500', 'bg-slate-700'));
+                DOMElements.dropZone.addEventListener('dragleave', () => DOMElements.dropZone.classList.remove('border-blue-500', 'bg-slate-700'));
+                DOMElements.dropZone.addEventListener('drop', e => {
+                    if (e.dataTransfer.files.length > 0) handlePdfFile(e.dataTransfer.files[0]);
+                });
+                DOMElements.uploadInput.addEventListener('change', e => { if (e.target.files.length > 0) handlePdfFile(e.target.files[0]); });
+
+                document.querySelectorAll('.tab-btn').forEach(button => button.addEventListener('click', () => {
+                    AppState.activeTab = button.dataset.tab;
+                    document.querySelectorAll('.tab-btn').forEach(btn => {
+                        btn.classList.remove('text-blue-500', 'border-blue-500');
+                        btn.classList.add('text-slate-400');
+                    });
+                    button.classList.add('text-blue-500', 'border-blue-500');
+                    document.querySelectorAll('.tab-content').forEach(c => c.classList.add('hidden'));
+                    document.getElementById(`${AppState.activeTab}-tab`).classList.remove('hidden');
+                }));
+
+                DOMElements.drawSignatureBtn.addEventListener('click', () => {
+                    DOMElements.fullscreenModal.classList.remove('hidden');
+                    document.body.classList.add('overflow-hidden-body');
+                    resizeCanvas(DOMElements.fullscreenCanvas);
+                    drawSignatureGuides();
+                });
+
+                DOMElements.rotateBtn.addEventListener('click', () => {
+                    AppState.isHorizontalMode = !AppState.isHorizontalMode;
+                    DOMElements.rotateBtnText.textContent = AppState.isHorizontalMode ? 'Vertical' : 'Horizontal';
+                    clearSignaturePad();
+                });
+
+                document.getElementById('fullscreen-confirm').addEventListener('click', () => {
+                    if (!AppState.fullscreenSignaturePad.isEmpty()) {
+                        const tempCanvas = document.createElement('canvas');
+                        tempCanvas.width = DOMElements.fullscreenCanvas.width;
+                        tempCanvas.height = DOMElements.fullscreenCanvas.height;
+                        const tempPad = new SignaturePad(tempCanvas);
+                        tempPad.fromData(AppState.fullscreenSignaturePad.toData());
+                        
+                        const dataURL = trimCanvas(tempCanvas);
+
+                        if (dataURL) {
+                           saveSignature(dataURL); 
+                           updateSignaturePreview(dataURL);
+                        }
+                    }
+                    DOMElements.fullscreenModal.classList.add('hidden'); 
+                    document.body.classList.remove('overflow-hidden-body');
+                    AppState.isHorizontalMode = false;
+                    DOMElements.rotateBtnText.textContent = 'Horizontal';
+                });
+                document.getElementById('fullscreen-close').addEventListener('click', () => {
+                    DOMElements.fullscreenModal.classList.add('hidden'); 
+                    document.body.classList.remove('overflow-hidden-body');
+                    AppState.isHorizontalMode = false;
+                     DOMElements.rotateBtnText.textContent = 'Horizontal';
+                });
+                document.getElementById('fullscreen-clear').addEventListener('click', clearSignaturePad);
+                
+                DOMElements.typeInput.addEventListener('input', () => { DOMElements.typePreview.textContent = DOMElements.typeInput.value || 'Pré-visualização'; });
+                document.getElementById('save-typed-signature').addEventListener('click', async () => {
+                    const data = await getSignatureDataURL();
+                    if(data) { saveSignature(data); updateSignaturePreview(data); showModal("Assinatura salva!"); }
+                });
+                DOMElements.uploadSignatureInput.addEventListener('change', e => { if (e.target.files[0]) {
+                    const reader = new FileReader();
+                    reader.onload = ev => { saveSignature(ev.target.result); updateSignaturePreview(ev.target.result); };
+                    reader.readAsDataURL(e.target.files[0]);
+                }});
+
+                const dateChangeHandler = () => {
+                    const isChecked = DOMElements.includeDateCheckbox.checked;
+                    DOMElements.datePickerContainer.classList.toggle('hidden', !isChecked);
+                    const isCustom = document.querySelector('input[name="date-option"]:checked').value === 'custom';
+                    DOMElements.customDateInput.disabled = !isCustom;
+                    updateDatePreviewText();
+                };
+                DOMElements.includeDateCheckbox.addEventListener('change', dateChangeHandler);
+                document.querySelectorAll('input[name="date-option"]').forEach(radio => radio.addEventListener('change', dateChangeHandler));
+                DOMElements.customDateInput.addEventListener('change', dateChangeHandler);
+                
+                DOMElements.prevPageBtn.addEventListener('click', () => { if(AppState.currentPage > 1) { AppState.currentPage--; renderPdf(AppState.currentPage); }});
+                DOMElements.nextPageBtn.addEventListener('click', () => { if(AppState.currentPage < AppState.totalPages) { AppState.currentPage++; renderPdf(AppState.currentPage); }});
+                DOMElements.signatureSizeSlider.addEventListener('input', (e) => {
+                    AppState.signatureState.width = parseInt(e.target.value, 10);
+                    DOMElements.signaturePreview.style.width = `${AppState.signatureState.width}px`;
+                });
+
+                DOMElements.signDocumentBtn.addEventListener('click', finalizeSignature);
+                DOMElements.modalCloseBtn.addEventListener('click', hideModal);
+                DOMElements.resetAppBtn.addEventListener('click', resetApp);
+                window.addEventListener('resize', () => { clearTimeout(AppState.resizeTimeout); AppState.resizeTimeout = setTimeout(() => {
+                    if(DOMElements.fullscreenModal.classList.contains('hidden')){
+                        // No need to re-init pads, just re-render PDF
+                    }
+                    if (AppState.originalPdfBytes) renderPdf(AppState.currentPage);
+                }, 250); });
+
+                DOMElements.signaturePreview.addEventListener('mousedown', startDrag);
+                DOMElements.signaturePreview.addEventListener('touchstart', startDrag, { passive: false });
+                document.addEventListener('mousemove', drag);
+                document.addEventListener('touchmove', drag, { passive: false });
+                document.addEventListener('mouseup', endDrag);
+                document.addEventListener('touchend', endDrag);
+            }
+            
+            function resetApp() {
+                DOMElements.signatureStep.classList.add('hidden');
+                DOMElements.optionsStep.classList.add('hidden');
+                DOMElements.progressContainer.classList.add('hidden');
+                DOMElements.downloadContainer.classList.add('hidden');
+                DOMElements.pageNavigation.classList.add('hidden');
+                DOMElements.resetContainer.classList.add('hidden');
+                DOMElements.pdfViewer.classList.add('hidden');
+                DOMElements.signaturePreview.classList.add('hidden');
+                DOMElements.completionOverlay.classList.add('hidden'); // Added
+
+                DOMElements.dropZone.classList.remove('hidden');
+
+                DOMElements.uploadInput.value = '';
+                document.getElementById('file-name').textContent = '';
+                DOMElements.signDocumentBtn.disabled = true;
+
+                AppState.originalPdfBytes = null;
+                AppState.pdfDoc = null;
+                AppState.signatureState.dataUrl = null;
+                AppState.currentPage = 1;
+                AppState.totalPages = 0;
+            }
+
+            function startDrag(e) {
+                e.preventDefault();
+                const clientX = e.touches ? e.touches[0].clientX : e.clientX;
+                const clientY = e.touches ? e.touches[0].clientY : e.clientY;
+                const style = window.getComputedStyle(DOMElements.signaturePreview);
+                const left = parseFloat(style.left);
+                const top = parseFloat(style.top);
+                AppState.signatureState.offsetX = clientX - left;
+                AppState.signatureState.offsetY = clientY - top;
+                AppState.signatureState.isDragging = true;
+            }
+            function drag(e) {
+                if (!AppState.signatureState.isDragging) return;
+                e.preventDefault();
+                const parentRect = DOMElements.pdfViewer.getBoundingClientRect();
+                const clientX = e.touches ? e.touches[0].clientX : e.clientX;
+                const clientY = e.touches ? e.touches[0].clientY : e.clientY;
+                let x = clientX - AppState.signatureState.offsetX;
+                let y = clientY - AppState.signatureState.offsetY;
+                
+                x = Math.max(0, Math.min(x, parentRect.width - DOMElements.signaturePreview.offsetWidth));
+                y = Math.max(0, Math.min(y, parentRect.height - DOMElements.signaturePreview.offsetHeight));
+
+                DOMElements.signaturePreview.style.left = `${x}px`;
+                DOMElements.signaturePreview.style.top = `${y}px`;
+                AppState.signatureState.x = x;
+                AppState.signatureState.y = y;
+            }
+            function endDrag() { AppState.signatureState.isDragging = false; }
+            
+             function updateDatePreviewText() {
+                 if (DOMElements.includeDateCheckbox.checked) {
+                     const dateOption = document.querySelector('input[name="date-option"]:checked').value;
+                     let dateStr = '';
+                      if (dateOption === 'today') {
+                         dateStr = new Date().toLocaleDateString('pt-BR');
+                     } else if (DOMElements.customDateInput.value) {
+                         dateStr = new Date(DOMElements.customDateInput.value + 'T12:00:00Z').toLocaleDateString('pt-BR', { timeZone: 'UTC' });
+                     }
+                     DOMElements.signaturePreviewDate.textContent = dateStr ? `Assinado em: ${dateStr}` : '';
+                 } else {
+                     DOMElements.signaturePreviewDate.textContent = '';
+                 }
+             }
+            
+            const updateSignaturePreview = (dataUrl) => {
+                AppState.signatureState.dataUrl = dataUrl;
+                DOMElements.signaturePreviewImg.src = dataUrl;
+                DOMElements.signaturePreview.style.width = `${AppState.signatureState.width}px`;
+                DOMElements.signaturePreview.classList.remove('hidden');
+                DOMElements.signDocumentBtn.disabled = false;
+                
+                const parentRect = DOMElements.pdfViewer.getBoundingClientRect();
+                
+                setTimeout(() => {
+                    const x = (parentRect.width - DOMElements.signaturePreview.offsetWidth) / 2;
+                    const y = (parentRect.height - DOMElements.signaturePreview.offsetHeight) / 2;
+                    DOMElements.signaturePreview.style.left = `${x}px`;
+                    DOMElements.signaturePreview.style.top = `${y}px`;
+                    AppState.signatureState.x = x;
+                    AppState.signatureState.y = y;
+                }, 0);
+                
+                updateDatePreviewText();
+            };
+            
+            async function getSignatureDataURL() {
+                if(AppState.activeTab === 'type' && DOMElements.typeInput.value) {
+                    const canvas = document.createElement('canvas'), ctx = canvas.getContext('2d');
+                    const font = '700 80px "Dancing Script"'; ctx.font = font;
+                    const text = DOMElements.typeInput.value;
+                    canvas.width = ctx.measureText(text).width; canvas.height = 100;
+                    ctx.font = font; 
+                    // Keep it black as it's for the final transparent PNG data, not for direct display.
+                    ctx.fillStyle = "#000000";
+                    ctx.fillText(text, 0, 80);
+                    return canvas.toDataURL('image/png');
+                }
+                return null;
+            }
+
+            async function handlePdfFile(file) {
+                document.getElementById('file-name').textContent = file.name;
+                DOMElements.dropZone.classList.add('hidden');
+                DOMElements.loadingOverlay.classList.remove('hidden');
+                AppState.originalPdfBytes = new Uint8Array(await file.arrayBuffer());
+                DOMElements.pdfViewer.classList.remove('hidden');
+                
+                AppState.pdfDoc = await pdfjsLib.getDocument({ data: AppState.originalPdfBytes }).promise;
+                AppState.totalPages = AppState.pdfDoc.numPages;
+                AppState.currentPage = 1;
+                
+                await renderPdf(AppState.currentPage);
+
+                DOMElements.loadingOverlay.classList.add('hidden');
+                DOMElements.signatureStep.classList.remove('hidden');
+                DOMElements.optionsStep.classList.remove('hidden');
+            }
+
+            async function renderPdf(pageNum) {
+                DOMElements.pageNumSpan.textContent = pageNum;
+                DOMElements.pageCountSpan.textContent = AppState.totalPages;
+                DOMElements.pageNavigation.classList.remove('hidden');
+                DOMElements.prevPageBtn.disabled = pageNum <= 1;
+                DOMElements.nextPageBtn.disabled = pageNum >= AppState.totalPages;
+
+                const page = await AppState.pdfDoc.getPage(pageNum);
+                
+                if (DOMElements.pdfViewer.clientWidth === 0) {
+                    setTimeout(() => renderPdf(pageNum), 100);
+                    return;
+                }
+                
+                const viewport = page.getViewport({ scale: DOMElements.pdfViewer.clientWidth / page.getViewport({ scale: 1.0 }).width });
+                const context = DOMElements.pdfCanvas.getContext('2d');
+                DOMElements.pdfCanvas.height = viewport.height;
+                DOMElements.pdfCanvas.width = viewport.width;
+                await page.render({ canvasContext: context, viewport }).promise;
+            }
+            
+            async function finalizeSignature() {
+                if (!AppState.pdfDoc || !AppState.signatureState.dataUrl) {
+                    showModal('Carregue um PDF e crie uma assinatura primeiro.'); return;
+                }
+                DOMElements.loadingOverlay.classList.remove('hidden');
+                DOMElements.progressContainer.classList.remove('hidden');
+                DOMElements.downloadContainer.classList.add('hidden');
+                DOMElements.progressBar.style.width = '0%'; DOMElements.progressBar.textContent = '0%';
+                DOMElements.signDocumentBtn.disabled = true;
+
+                try {
+                    const pdfDoc = await PDFDocument.load(AppState.originalPdfBytes);
+                    DOMElements.progressBar.style.width = '25%'; DOMElements.progressBar.textContent = '25%';
+                    
+                    const page = pdfDoc.getPages()[AppState.currentPage - 1];
+                    const signatureImage = await pdfDoc.embedPng(AppState.signatureState.dataUrl);
+                    
+                    DOMElements.progressBar.style.width = '50%'; DOMElements.progressBar.textContent = '50%';
+                    
+                    const { width: pageWidth, height: pageHeight } = page.getSize();
+                    
+                    // --- POSITION CORRECTION ---
+                    const canvasRect = DOMElements.pdfCanvas.getBoundingClientRect();
+                    const viewerRect = DOMElements.pdfViewer.getBoundingClientRect();
+                    const canvasOffsetX = canvasRect.left - viewerRect.left;
+                    const canvasOffsetY = canvasRect.top - viewerRect.top;
+
+                    const sigCanvasX = AppState.signatureState.x - canvasOffsetX;
+                    const sigCanvasY = AppState.signatureState.y - canvasOffsetY;
+                    
+                    const scaleX = pageWidth / DOMElements.pdfCanvas.width;
+                    const scaleY = pageHeight / DOMElements.pdfCanvas.height;
+
+                    const sigPreviewImgElement = DOMElements.signaturePreviewImg;
+                    const pdfWidth = sigPreviewImgElement.offsetWidth * scaleX;
+                    const pdfHeight = sigPreviewImgElement.offsetHeight * scaleY;
+                    
+                    const drawX = sigCanvasX * scaleX;
+                    const drawY = pageHeight - (sigCanvasY * scaleY) - pdfHeight;
+                    // --- END POSITION CORRECTION ---
+
+                    page.drawImage(signatureImage, {
+                        x: drawX,
+                        y: drawY,
+                        width: pdfWidth,
+                        height: pdfHeight,
+                    });
+                    
+                    if (DOMElements.includeDateCheckbox.checked) {
+                        const dateOption = document.querySelector('input[name="date-option"]:checked').value;
+                        const dateValue = dateOption === 'today' ? new Date() : (DOMElements.customDateInput.value ? new Date(DOMElements.customDateInput.value + 'T12:00:00Z') : null);
+                        const dateStr = dateValue ? dateValue.toLocaleDateString('pt-BR', { timeZone: dateOption === 'today' ? undefined : 'UTC' }) : '';
+                        
+                        if (dateStr) {
+                            const helveticaFont = await pdfDoc.embedFont(StandardFonts.Helvetica);
+                            const fullDateText = `Assinado em: ${dateStr}`;
+                             const dateX = drawX;
+                             const dateY = drawY - 15;
+
+                            page.drawText(fullDateText, { 
+                                x: dateX, 
+                                y: dateY,
+                                size: 10, 
+                                font: helveticaFont, 
+                                color: rgb(0.1, 0.1, 0.1) 
+                            });
+                        }
+                    }
+
+                    DOMElements.progressBar.style.width = '75%'; DOMElements.progressBar.textContent = '75%';
+
+                    const modifiedPdfBytes = await pdfDoc.save();
+                    const blob = new Blob([modifiedPdfBytes], { type: 'application/pdf' });
+                    DOMElements.downloadBtn.href = URL.createObjectURL(blob);
+                    DOMElements.downloadBtn.download = document.getElementById('file-name').textContent.replace(/\.pdf$/i, '-assinado.pdf');
+                    
+                    DOMElements.progressBar.style.width = '100%'; 
+                    DOMElements.progressBar.textContent = '100%';
+                    
+                    // --- UI UPDATE FOR COMPLETION ---
+                    setTimeout(() => {
+                        DOMElements.progressContainer.classList.add('hidden');
+                        DOMElements.completionOverlay.classList.remove('hidden');
+                        DOMElements.signaturePreview.classList.add('hidden');
+                        DOMElements.downloadContainer.classList.remove('hidden');
+                        DOMElements.resetContainer.classList.remove('hidden');
+                    }, 500); // A small delay to show 100%
+
+                } catch (error) { console.error('Error:', error); showModal('Ocorreu um erro.');
+                } finally { DOMElements.loadingOverlay.classList.add('hidden'); }
+            }
+
+            // --- App Initialization ---
+            initializeSignaturePads();
+            setupEventListeners();
+            renderSavedSignatures();
+        });
+
+
+    </script>
+</body>
+</html>
